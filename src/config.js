@@ -1,45 +1,90 @@
 // -----------------------------------------------------------------------------
-// Integration configuration.
-//
-// The configuration is filled in by the user in Gladys, from the `config_schema`
-// declared in `gladys-assistant-integration.json`. The SDK fetches it for you
-// (`gladys.getConfig()`) and notifies you of every change through
-// `gladys.onConfigUpdated()`.
-//
-// This module only provides defaults and normalizes the received object, so the
-// rest of the code never has to deal with `undefined`.
+// Integration configuration: defaults (they mirror the `default` values of the
+// manifest `config_schema`, see test/manifest.test.js) and normalization, so
+// the rest of the code never deals with strings, blanks or `undefined`.
 // -----------------------------------------------------------------------------
 
-// Defaults: they MUST stay consistent with the `default` values declared in the
-// `config_schema` of the manifest.
+export const LANGUAGES = ['en', 'fr', 'de', 'es'];
+
+// Seconds between two reads of the bridge (`poll_interval` options).
+export const POLL_INTERVALS = [15, 30, 60, 120, 300];
+
 export const DEFAULT_CONFIG = {
-  latitude: 48.8566, // Paris
-  longitude: 2.3522,
-  unit: 'celsius', // 'celsius' | 'fahrenheit'
-  // Seconds between two reads of the polled sensors. Gladys polls at most once
-  // a minute: slower intervals are applied by skipping polls (see
-  // createPoller in src/devices/index.js).
-  poll_frequency: 300,
-  // Reserved key (NOT in config_schema): because the manifest declares both
-  // 'local' and 'cloud' in its `transports` field, Gladys shows a standard
-  // "Prefer the local connection" toggle and sends the user's choice here.
-  // Read-only for the integration; defaults to true.
-  GLADYS_PREFER_LOCAL: true,
+  host: '',
+  poll_interval: '30',
+  allow_control: true,
+  language: 'fr',
+};
+
+const HOSTNAME =
+  /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/**
+ * The address of the bridge: an IPv4 address or a host name, with an optional
+ * port; "http://", "https://" (the bridge only speaks HTTP) and a path are
+ * accepted and dropped. Empty: the bridge is searched on the network.
+ * @param {unknown} raw
+ * @returns {{ host: string|null, invalid: boolean }}
+ */
+export function parseHost(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) {
+    return { host: null, invalid: false };
+  }
+  const withoutScheme = text.replace(/^[a-z]+:\/\//i, '');
+  const authority = withoutScheme.split(/[/?#]/)[0];
+  const match = authority.match(/^([^:]+)(?::(\d{1,5}))?$/);
+  if (!match) {
+    return { host: null, invalid: true };
+  }
+  let name = match[1].toLowerCase();
+  const port = match[2] === undefined ? 80 : Number(match[2]);
+  const ipv4 = name.match(IPV4);
+  if (ipv4) {
+    if (!ipv4.slice(1).every((part) => Number(part) <= 255)) {
+      return { host: null, invalid: true };
+    }
+    name = ipv4.slice(1).map(Number).join('.');
+  } else if (!HOSTNAME.test(name) || /^[\d.]+$/.test(name)) {
+    return { host: null, invalid: true };
+  }
+  if (port < 1 || port > 65535) {
+    return { host: null, invalid: true };
+  }
+  const host = port === 80 ? name : `${name}:${port}`;
+  return { host, invalid: false };
+}
+
+const pick = (value, allowed, fallback) => {
+  const number = Number(value);
+  return allowed.includes(number) ? number : Number(fallback);
+};
+
+const bool = (value, fallback) => {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (value === 'true' || value === 1 || value === '1') {
+    return true;
+  }
+  if (value === 'false' || value === 0 || value === '0') {
+    return false;
+  }
+  return fallback;
 };
 
 /**
- * Merge the user config with the defaults.
- * @param {Record<string, unknown>} raw config returned by the SDK
+ * @param {Record<string, unknown>} raw the configuration returned by the SDK
  */
 export function normalizeConfig(raw = {}) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const { host, invalid } = parseHost(source.host ?? DEFAULT_CONFIG.host);
   return {
-    ...DEFAULT_CONFIG,
-    ...raw,
-    // Force the types: config may arrive as strings from a form.
-    latitude: Number(raw.latitude ?? DEFAULT_CONFIG.latitude),
-    longitude: Number(raw.longitude ?? DEFAULT_CONFIG.longitude),
-    poll_frequency: Number(raw.poll_frequency ?? DEFAULT_CONFIG.poll_frequency),
-    // The preference is a boolean; anything but an explicit false means true.
-    GLADYS_PREFER_LOCAL: raw.GLADYS_PREFER_LOCAL !== false,
+    host,
+    invalidHost: invalid,
+    pollSeconds: pick(source.poll_interval, POLL_INTERVALS, DEFAULT_CONFIG.poll_interval),
+    allowControl: bool(source.allow_control, DEFAULT_CONFIG.allow_control),
+    language: LANGUAGES.includes(source.language) ? source.language : DEFAULT_CONFIG.language,
   };
 }

@@ -31,16 +31,22 @@ pushing.
 ## Architecture
 
 ```
-index.js                          SDK wiring only: handlers registered before connect()
-src/devices/index.js              registry of the device blueprints + dispatch helpers
-src/devices/<type>.js             one device type per file (buildDevice, onPoll, onSetValue...)
+index.js                          SDK wiring only (registerHandlers, shutdown)
+src/app.js                        every SDK handler, shared by index.js and the tests
+src/hub.js                        the system: search, timer reads, devices, states, alerts, commands
+src/izone/client.js               HTTP client of the bridge (V1 and V2 APIs), parser into one model
+src/izone/discovery.js            UDP search: the IASD request, the ASPort answers
+src/devices.js                    Gladys devices of the system and of a zone, their states
+src/texts.js                      messages in en/fr/de/es (errors, alerts, reports)
 src/scenes.js                     scene action handlers (manifest `scene_actions`)
-src/widgets.js                    dashboard widget handlers (manifest `widgets`)
+src/widgets.js                    `overview` dashboard widget
 src/config.js                     DEFAULT_CONFIG (mirrors the manifest defaults) + normalization
-src/weather.js                    example driver (Open-Meteo)
+src/problems.js                   one log line per failure and per recovery
 gladys-assistant-integration.json manifest: name, config_schema, actions, image...
-docs/en.md, docs/fr.md            user documentation, re-hosted by Gladys (mandatory)
-test/                             node --test, against the SDK's fake Gladys (integration-sdk/testing)
+docs/{en,fr,de,es}.md             user documentation, re-hosted by Gladys (mandatory)
+test/                             node --test, SDK fake Gladys + fake bridge over HTTP/UDP
+test/fixtures/izone/              a V1 and a V2 bridge (vendor document shapes, anonymized)
+tools/fake-izone.mjs              fake bridge on the network (manual and Docker tests)
 .github/scripts/release.mjs       release helpers (manifest bump, changelog), tested in test/
 ```
 
@@ -78,8 +84,8 @@ test/                             node --test, against the SDK's fake Gladys (in
   `type: "provider"`: 5.1.0). `test/manifest.test.js` ties the manifest to the
   code (defaults, action, scene and widget handlers): change both sides
   together.
-- **User-facing text** is bilingual (English and French): action messages,
-  manifest texts, and `docs/en.md` / `docs/fr.md`, kept in sync.
+- **User-facing text** is in English, French, German and Spanish: action
+  messages, manifest texts, and `docs/{en,fr,de,es}.md`, kept in sync.
 - **Style.** Prettier formats, ESLint catches mistakes. Comments explain why,
   in English. Tests never touch the network.
 
@@ -202,6 +208,9 @@ code de ce dépôt. Compléter ce fichier quand un nouveau piège est découvert
 - Chaque bouton ou bloc facultatif d'un widget a un **réglage pour le masquer** (`boolean` ou `multi_select`, dès
   5.1) : Bbox, Speedtest et devolo l'ont demandé après publication.
 
+- **Une seule liste `status` par widget** (budget `status: 1` du SDK, 10 lignes) : une deuxième est jetée.
+  Au-delà de 10 éléments, la dernière ligne compte les autres (iZone, 14 zones).
+
 - Un réglage de widget ne propose en liste que les **appareils** de l'intégration
   (`source: "devices"`, seule source dynamique).
 - Budget du cœur : **8 composants par widget, dont 2 textes au plus**, appliqué **avant** la
@@ -259,3 +268,41 @@ long, et sur un « Sie »/« Ihr… » de politesse en allemand. Le store exige 
 - Docs `en`, `fr`, `de`, `es` avec les mêmes sections.
 - Chauffe, ouverture, sécurité : ne rien rendre pilotable « comme un thermostat » ou par un assistant
   vocal quand une erreur serait dangereuse (leçon d'OctoPrint).
+
+## iZone (cette intégration)
+
+- **Deux API sur le pont** (« CB ») : **V1** (document AC-DOC-1401-11, `GET /SystemSettings`,
+  `/Zones1_4`…`/Zones13_14`, commandes `POST /SystemON`… en mots) et **V2** (`POST /iZoneRequestV2`
+  Type 1 système, Type 2 une zone par requête ; `POST /iZoneCommandV2` ; énumérations et centièmes de
+  degré). Des ponts récents ne parlent que V2 : V2 essayée d'abord, puis V1 ; le choix reste dans le
+  client. Tout est ramené à un seul modèle (`src/izone/client.js`).
+- Habitudes relevées par python-izone (GPL-3.0, lue, **aucun code copié**) : réponse suivie de `{OK}`,
+  erreur `{ERROR…}` ; selon le firmware, une requête V2 n'est comprise qu'**avec** ou **sans**
+  `Content-Type: application/json` (essayer les deux, garder le bon) ; un pont V2 répond `{ERROR}`
+  quelques secondes après une commande (nouvel essai toutes les 0,5 s, dans le budget de 4 s) ; certains
+  lisent la requête d'un bloc : `node:http` avec `req.end(corps)` envoie en-têtes et corps ensemble
+  (pas `fetch`). Une requête à la fois (file dans le client). V1 : le ventilateur se lit `med` mais
+  s'écrit `medium` ; « auto » d'une zone s'obtient en envoyant sa consigne.
+- **Recherche** : `IASD` en broadcast UDP vers 12107, réponse `ASPort_12107,Mac_<id>,IP_<ip>`. Passe par
+  `scanNetwork('udp-active-broadcast')` (manifeste `network_discovery`, Gladys 5.2.0) quand l'adresse
+  est vide ; relancée au plus toutes les 5 min quand le pont trouvé ne répond plus. Si le pont répond
+  au port 7005 au lieu de l'émetteur (python-izone écoute sur 7005), rien ne revient : non vérifiable
+  sans matériel, la doc dit de saisir l'adresse. Les notifications `iZoneChanged_*` (broadcast 7005)
+  n'atteignent pas le conteneur : lecture au minuteur.
+- **Consigne de l'unité** : propriétaire selon `RAS`/`CtrlZone` (règle `control_setpoint_owner` de
+  python-izone, `CtrlZone` = index de zone 0-based, 15 ou > nombre de zones en `master` = l'unité). Quand
+  une zone pilote, la consigne publiée est celle de la zone, et l'écriture sur l'unité est **refusée**
+  avec le nom de la zone (comme HA, pour ne pas écrire sur la mauvaise zone).
+- Correspondances : mode iZone → `AC_MODE` (auto 0, cool 1, heat 2, dry 3, vent 4) ; ventilateur →
+  `AC_FAN_SPEED` (auto 0, low 1, med 3, high 5, top 7), `supported_options` selon `FanAuto`. Zone :
+  `text/select` à valeurs **chaînes** `open`/`close`/`auto` (Gladys 5.2, `value_string`), état publié en
+  `{ text }` ; `auto` seulement pour une zone `Type: auto`. Le test de conformité accepte des options
+  chaînes pour `text/select` uniquement.
+- Consignes 15–30 °C par pas de 0,5 (bornes des fonctionnalités fixes pour éviter « Mettre à jour »),
+  limites du verrouillage éco (`EcoLock`, `EcoMin`/`EcoMax`) vérifiées à l'écriture. Une lecture à 0
+  = pas de sonde (non publiée).
+- Alertes : `Warnings` contient `filter`, `ACError` autre que ` OK`, pont injoignable (3 lectures).
+- Non pris en charge : minuterie, favoris/programmes, Free Air, débits min/max, compteur d'énergie.
+- Fixtures : V1 reprise des exemples du document iZone, V2 construite d'après les noms et énumérations
+  de l'en-tête du fabricant ; identifiants inventés. Faux pont (`test/helpers/fakeBridge.js`) : HTTP V1
+  ou V2 seul, polarité Content-Type, pont occupé, coupure, réponse UDP.

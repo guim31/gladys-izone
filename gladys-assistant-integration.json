@@ -1,177 +1,458 @@
 {
   "manifest_version": 1,
   "type": "device",
-  "name": "Demo Devices Template",
+  "name": "iZone",
   "description": {
-    "en": "Starter template showing sensors, a switch, a dimmable light and a smart plug.",
-    "fr": "Template de démarrage : capteurs, interrupteur, lampe variable et prise connectée."
+    "en": "iZone ducted air conditioning, locally: unit on/off, mode, setpoint, fan, zones.",
+    "fr": "Climatisation gainable iZone en local : marche/arrêt, mode, consigne, ventilation, zones.",
+    "de": "iZone Kanalklimaanlage lokal: Ein/Aus, Modus, Sollwert, Lüfter, Zonen.",
+    "es": "Climatización por conductos iZone en local: encendido, modo, consigna, ventilador, zonas."
   },
   "version": "1.0.0",
-  "docker_image": "ghcr.io/gladysassistant/integration-template-js:1.0.0",
-  "gladys_version": ">=5.1.0",
-  "cover_image": "https://raw.githubusercontent.com/GladysAssistant/integration-template-js/master/cover.png",
-  "categories": ["lighting", "security", "environment"],
-  "transports": ["local", "cloud"],
+  "docker_image": "ghcr.io/guim31/gladys-izone:1.0.0",
+  "gladys_version": ">=5.2.0",
+  "cover_image": "https://raw.githubusercontent.com/guim31/gladys-izone/main/cover.png",
+  "categories": ["climate"],
+  "transports": ["local"],
+  "network_discovery": [
+    {
+      "type": "udp-active-broadcast",
+      "ports": [12107]
+    }
+  ],
   "config_schema": [
     {
       "key": "intro",
       "type": "section",
-      "label": { "en": "Getting started", "fr": "Pour commencer" },
+      "label": {
+        "en": "Connecting your iZone system",
+        "fr": "Connecter votre système iZone",
+        "de": "iZone-System verbinden",
+        "es": "Conectar su sistema iZone"
+      },
       "description": {
-        "en": "The demo weather station reads real data from the free Open-Meteo API: pick the coordinates to observe. No account, no API key.",
-        "fr": "La station météo de démonstration lit de vraies données via l'API gratuite Open-Meteo : choisissez les coordonnées à observer. Pas de compte, pas de clé d'API."
+        "en": "Gladys controls the iZone ducted air conditioning through its bridge, on your local network, without any cloud: one device for the unit, one per zone. Leave the address empty to search the bridge on the network. Not affiliated with iZone.",
+        "fr": "Gladys pilote la climatisation gainable iZone par son pont, sur votre réseau local, sans aucun cloud : un appareil pour l'unité, un par zone. Laissez l'adresse vide pour chercher le pont sur le réseau. Sans lien avec iZone.",
+        "de": "Gladys steuert die iZone-Kanalklimaanlage über ihre Bridge in deinem lokalen Netz, ohne Cloud: ein Gerät für das Gerät, eines pro Zone. Lass die Adresse leer, um die Bridge im Netz zu suchen. Keine Verbindung zu iZone.",
+        "es": "Gladys controla la climatización por conductos iZone mediante su puente, en su red local, sin ninguna nube: un dispositivo para la unidad y uno por zona. Deje la dirección vacía para buscar el puente en la red. Sin relación con iZone."
       },
       "links": [
         {
-          "url": "https://open-meteo.com/en/docs",
-          "label": { "en": "Open-Meteo documentation", "fr": "Documentation Open-Meteo" }
+          "url": "https://github.com/guim31/gladys-izone/blob/main/docs/en.md",
+          "label": {
+            "en": "Setup guide",
+            "fr": "Guide d'installation",
+            "de": "Einrichtungsanleitung",
+            "es": "Guía de instalación"
+          }
         }
       ]
     },
     {
-      "key": "latitude",
-      "type": "number",
-      "label": { "en": "Latitude", "fr": "Latitude" },
-      "description": {
-        "en": "Latitude used for the demo weather sensor.",
-        "fr": "Latitude utilisée par le capteur météo de démonstration."
+      "key": "host",
+      "type": "string",
+      "label": {
+        "en": "IP address of the bridge",
+        "fr": "Adresse IP du pont",
+        "de": "IP-Adresse der Bridge",
+        "es": "Dirección IP del puente"
       },
-      "placeholder": { "en": "e.g. 48.8566", "fr": "ex. 48.8566" },
-      "required": true,
-      "default": 48.8566,
-      "min": -90,
-      "max": 90
-    },
-    {
-      "key": "longitude",
-      "type": "number",
-      "label": { "en": "Longitude", "fr": "Longitude" },
       "description": {
-        "en": "Longitude used for the demo weather sensor.",
-        "fr": "Longitude utilisée par le capteur météo de démonstration."
+        "en": "Leave empty to search it on the network. Your router lists it; the iZone touch screen shows it too.",
+        "fr": "Laissez vide pour le chercher sur le réseau. Votre box l'affiche, l'écran tactile iZone aussi.",
+        "de": "Leer lassen, um sie im Netz zu suchen. Dein Router zeigt sie an, der iZone-Touchscreen auch.",
+        "es": "Déjelo vacío para buscarlo en la red. Su router la muestra, la pantalla táctil iZone también."
       },
-      "placeholder": { "en": "e.g. 2.3522", "fr": "ex. 2.3522" },
-      "required": true,
-      "default": 2.3522,
-      "min": -180,
-      "max": 180
-    },
-    {
-      "key": "unit",
-      "type": "select",
-      "label": { "en": "Temperature unit", "fr": "Unité de température" },
+      "placeholder": {
+        "en": "e.g. 192.168.1.20",
+        "fr": "ex. 192.168.1.20",
+        "de": "z. B. 192.168.1.20",
+        "es": "p. ej. 192.168.1.20"
+      },
       "required": false,
-      "default": "celsius",
+      "default": ""
+    },
+    {
+      "key": "poll_interval",
+      "type": "select",
+      "label": {
+        "en": "Refresh interval",
+        "fr": "Intervalle de rafraîchissement",
+        "de": "Aktualisierungsintervall",
+        "es": "Intervalo de actualización"
+      },
+      "description": {
+        "en": "How often the bridge is read. 30 seconds follows the touch screen closely.",
+        "fr": "Fréquence de lecture du pont. 30 secondes suit l'écran tactile de près.",
+        "de": "Wie oft die Bridge gelesen wird. 30 Sekunden folgen dem Touchscreen genau.",
+        "es": "Frecuencia de lectura del puente. 30 segundos siguen de cerca la pantalla táctil."
+      },
+      "required": false,
+      "default": "30",
       "options": [
-        { "value": "celsius", "label": { "en": "Celsius", "fr": "Celsius" } },
-        { "value": "fahrenheit", "label": { "en": "Fahrenheit", "fr": "Fahrenheit" } }
+        {
+          "value": "15",
+          "label": {
+            "en": "15 seconds",
+            "fr": "15 secondes",
+            "de": "15 Sekunden",
+            "es": "15 segundos"
+          }
+        },
+        {
+          "value": "30",
+          "label": {
+            "en": "30 seconds",
+            "fr": "30 secondes",
+            "de": "30 Sekunden",
+            "es": "30 segundos"
+          }
+        },
+        {
+          "value": "60",
+          "label": {
+            "en": "1 minute",
+            "fr": "1 minute",
+            "de": "1 Minute",
+            "es": "1 minuto"
+          }
+        },
+        {
+          "value": "120",
+          "label": {
+            "en": "2 minutes",
+            "fr": "2 minutes",
+            "de": "2 Minuten",
+            "es": "2 minutos"
+          }
+        },
+        {
+          "value": "300",
+          "label": {
+            "en": "5 minutes",
+            "fr": "5 minutes",
+            "de": "5 Minuten",
+            "es": "5 minutos"
+          }
+        }
       ]
     },
     {
-      "key": "poll_frequency",
-      "type": "number",
-      "label": { "en": "Refresh interval (s)", "fr": "Intervalle de rafraîchissement (s)" },
+      "key": "allow_control",
+      "type": "boolean",
+      "label": {
+        "en": "Allow Gladys to control the air conditioning",
+        "fr": "Autoriser Gladys à piloter la climatisation",
+        "de": "Gladys darf die Klimaanlage steuern",
+        "es": "Permitir que Gladys controle la climatización"
+      },
       "description": {
-        "en": "How often sensors are polled, in seconds (one minute minimum).",
-        "fr": "Fréquence d'interrogation des capteurs, en secondes (une minute minimum)."
+        "en": "On by default. Off: Gladys only reads, and refuses every command.",
+        "fr": "Activé par défaut. Désactivé : Gladys ne fait que lire, et refuse toute commande.",
+        "de": "Standardmäßig an. Aus: Gladys liest nur und lehnt jeden Befehl ab.",
+        "es": "Activado por defecto. Desactivado: Gladys solo lee y rechaza cualquier orden."
       },
       "required": false,
-      "default": 300,
-      "min": 60,
-      "max": 3600
+      "default": true
+    },
+    {
+      "key": "language",
+      "type": "select",
+      "label": {
+        "en": "Language of the device names",
+        "fr": "Langue des noms des appareils",
+        "de": "Sprache der Gerätenamen",
+        "es": "Idioma de los nombres"
+      },
+      "description": {
+        "en": "Names given to the features of new devices, the options, the alert texts and the trigger messages.",
+        "fr": "Noms donnés aux fonctionnalités des nouveaux appareils, options, textes des alertes et messages des déclencheurs.",
+        "de": "Namen der Funktionen neuer Geräte, Optionen, Warntexte und Meldungen der Auslöser.",
+        "es": "Nombres de las funciones de los nuevos dispositivos, opciones, textos de alertas y mensajes de los disparadores."
+      },
+      "required": false,
+      "default": "fr",
+      "options": [
+        {
+          "value": "en",
+          "label": {
+            "en": "English",
+            "fr": "Anglais",
+            "de": "Englisch",
+            "es": "Inglés"
+          }
+        },
+        {
+          "value": "fr",
+          "label": {
+            "en": "French",
+            "fr": "Français",
+            "de": "Französisch",
+            "es": "Francés"
+          }
+        },
+        {
+          "value": "de",
+          "label": {
+            "en": "German",
+            "fr": "Allemand",
+            "de": "Deutsch",
+            "es": "Alemán"
+          }
+        },
+        {
+          "value": "es",
+          "label": {
+            "en": "Spanish",
+            "fr": "Espagnol",
+            "de": "Spanisch",
+            "es": "Español"
+          }
+        }
+      ]
     }
   ],
   "actions": [
     {
-      "key": "test_weather",
-      "label": { "en": "Test the weather provider", "fr": "Tester le fournisseur météo" },
-      "timeout_seconds": 30
-    },
-    {
-      "key": "identify",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ]
+      "key": "check",
+      "label": {
+        "en": "Check the connection",
+        "fr": "Vérifier la connexion",
+        "de": "Verbindung prüfen",
+        "es": "Comprobar la conexión"
+      },
+      "description": {
+        "en": "Reads the bridge now (searching it if needed) and reports its zones and alerts.",
+        "fr": "Lit le pont maintenant (en le cherchant si besoin) et indique ses zones et alertes.",
+        "de": "Liest die Bridge jetzt (sucht sie bei Bedarf) und zeigt ihre Zonen und Warnungen.",
+        "es": "Lee el puente ahora (buscándolo si hace falta) e indica sus zonas y alertas."
+      },
+      "timeout_seconds": 60
     }
   ],
   "scene_triggers": [
     {
-      "key": "motion_detected",
-      "label": { "en": "Motion detected", "fr": "Mouvement détecté" },
+      "key": "alert_raised",
+      "label": {
+        "en": "Alert on the iZone system",
+        "fr": "Alerte du système iZone",
+        "de": "Warnung des iZone-Systems",
+        "es": "Alerta del sistema iZone"
+      },
       "description": {
-        "en": "A demo motion sensor saw a person or an animal move.",
-        "fr": "Un détecteur de démonstration a vu bouger une personne ou un animal."
+        "en": "A new alert: filter to clean, fault code of the unit, bridge no longer answering. Once per alert.",
+        "fr": "Une nouvelle alerte : filtre à nettoyer, code de défaut de l'unité, pont qui ne répond plus. Une fois par alerte.",
+        "de": "Eine neue Warnung: Filter reinigen, Störungscode des Geräts, Bridge antwortet nicht mehr. Einmal pro Warnung.",
+        "es": "Una nueva alerta: filtro por limpiar, código de avería de la unidad, puente que ya no responde. Una vez por alerta."
       },
       "fields": [
         {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Sensor", "fr": "Détecteur" }
-        },
-        {
-          "key": "target",
+          "key": "kind",
           "type": "multi_select",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" },
+          "label": {
+            "en": "Alert",
+            "fr": "Alerte",
+            "de": "Warnung",
+            "es": "Alerta"
+          },
+          "description": {
+            "en": "Leave empty for all.",
+            "fr": "Laissez vide pour tout.",
+            "de": "Leer lassen für alles.",
+            "es": "Déjelo vacío para todo."
+          },
           "options": [
-            { "value": "person", "label": { "en": "Person", "fr": "Personne" } },
-            { "value": "animal", "label": { "en": "Animal", "fr": "Animal" } }
+            {
+              "value": "filter",
+              "label": {
+                "en": "Filter to clean",
+                "fr": "Filtre à nettoyer",
+                "de": "Filter reinigen",
+                "es": "Filtro por limpiar"
+              }
+            },
+            {
+              "value": "ac_error",
+              "label": {
+                "en": "Fault of the unit",
+                "fr": "Défaut de l'unité",
+                "de": "Störung des Geräts",
+                "es": "Avería de la unidad"
+              }
+            },
+            {
+              "value": "unreachable",
+              "label": {
+                "en": "Bridge not answering",
+                "fr": "Pont injoignable",
+                "de": "Bridge antwortet nicht",
+                "es": "Puente sin respuesta"
+              }
+            }
           ]
         }
       ],
       "variables": [
         {
-          "key": "target",
+          "key": "kind",
           "type": "string",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" }
+          "label": {
+            "en": "Alert (filter, ac_error…)",
+            "fr": "Alerte (filter, ac_error…)",
+            "de": "Warnung (filter, ac_error…)",
+            "es": "Alerta (filter, ac_error…)"
+          }
+        },
+        {
+          "key": "code",
+          "type": "string",
+          "label": {
+            "en": "Fault code",
+            "fr": "Code de défaut",
+            "de": "Störungscode",
+            "es": "Código de avería"
+          }
+        },
+        {
+          "key": "message",
+          "type": "string",
+          "label": {
+            "en": "Ready-made message",
+            "fr": "Message prêt à envoyer",
+            "de": "Fertige Meldung",
+            "es": "Mensaje listo"
+          }
         }
       ]
     }
   ],
   "scene_actions": [
     {
-      "key": "identify_device",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "description": {
-        "en": "Make a device signal itself (the demo light blinks).",
-        "fr": "Fait se signaler un appareil (la lampe de démonstration clignote)."
+      "key": "set_all_zones",
+      "label": {
+        "en": "Set the mode of every zone",
+        "fr": "Changer le mode de toutes les zones",
+        "de": "Modus aller Zonen ändern",
+        "es": "Cambiar el modo de todas las zonas"
       },
-      "timeout_seconds": 15,
+      "description": {
+        "en": "Opens, closes or puts in auto every zone of the iZone system in one step. Auto leaves the open/close zones as they are.",
+        "fr": "Ouvre, ferme ou met en auto toutes les zones du système iZone en une fois. Auto laisse les zones ouvrir/fermer telles quelles.",
+        "de": "Öffnet, schließt oder stellt alle Zonen des iZone-Systems in einem Schritt auf Auto. Auto lässt Auf/Zu-Zonen unverändert.",
+        "es": "Abre, cierra o pone en auto todas las zonas del sistema iZone de una vez. Auto deja las zonas abrir/cerrar como están."
+      },
+      "timeout_seconds": 60,
       "fields": [
         {
-          "key": "device",
+          "key": "mode",
           "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
+          "required": true,
+          "label": {
+            "en": "Mode",
+            "fr": "Mode",
+            "de": "Modus",
+            "es": "Modo"
+          },
+          "options": [
+            {
+              "value": "open",
+              "label": {
+                "en": "Open",
+                "fr": "Ouverte",
+                "de": "Offen",
+                "es": "Abierta"
+              }
+            },
+            {
+              "value": "close",
+              "label": {
+                "en": "Closed",
+                "fr": "Fermée",
+                "de": "Geschlossen",
+                "es": "Cerrada"
+              }
+            },
+            {
+              "value": "auto",
+              "label": {
+                "en": "Auto (temperature)",
+                "fr": "Auto (température)",
+                "de": "Auto (Temperatur)",
+                "es": "Auto (temperatura)"
+              }
+            }
+          ]
         }
       ],
       "outputs": [
         {
-          "key": "signalled",
-          "type": "boolean",
-          "label": { "en": "Device signalled", "fr": "Appareil signalé" }
+          "key": "zones",
+          "type": "number",
+          "label": {
+            "en": "Zones concerned",
+            "fr": "Zones concernées",
+            "de": "Betroffene Zonen",
+            "es": "Zonas afectadas"
+          }
         }
       ]
     }
   ],
   "widgets": [
     {
-      "key": "demo_status",
-      "label": { "en": "Demo status", "fr": "État de la démo" },
-      "description": {
-        "en": "Live temperature and plug power, plug connection and observed location.",
-        "fr": "Température et puissance en direct, connexion de la prise, position observée."
+      "key": "overview",
+      "label": {
+        "en": "iZone zones",
+        "fr": "Zones iZone",
+        "de": "iZone-Zonen",
+        "es": "Zonas iZone"
       },
-      "icon": "activity",
-      "action_timeout_seconds": 15
+      "description": {
+        "en": "The unit and every zone on one card: temperatures, setpoints, modes, alerts.",
+        "fr": "L'unité et toutes les zones sur une carte : températures, consignes, modes, alertes.",
+        "de": "Gerät und alle Zonen auf einer Karte: Temperaturen, Sollwerte, Modi, Warnungen.",
+        "es": "La unidad y todas las zonas en una tarjeta: temperaturas, consignas, modos, alertas."
+      },
+      "icon": "wind",
+      "settings": [
+        {
+          "key": "show_alerts",
+          "type": "boolean",
+          "label": {
+            "en": "Show the alerts",
+            "fr": "Afficher les alertes",
+            "de": "Warnungen zeigen",
+            "es": "Mostrar las alertas"
+          },
+          "required": false,
+          "default": true
+        },
+        {
+          "key": "show_power_button",
+          "type": "boolean",
+          "label": {
+            "en": "Show the on/off button",
+            "fr": "Afficher le bouton marche/arrêt",
+            "de": "Ein/Aus-Taste zeigen",
+            "es": "Mostrar el botón de encendido"
+          },
+          "required": false,
+          "default": true
+        },
+        {
+          "key": "show_zone_buttons",
+          "type": "boolean",
+          "label": {
+            "en": "Show the buttons for every zone",
+            "fr": "Afficher les boutons pour toutes les zones",
+            "de": "Tasten für alle Zonen zeigen",
+            "es": "Mostrar los botones para todas las zonas"
+          },
+          "required": false,
+          "default": false
+        }
+      ],
+      "action_timeout_seconds": 60
     }
   ]
 }

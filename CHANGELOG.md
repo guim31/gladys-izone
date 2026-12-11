@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
 ### Added
 
 - First version: iZone ducted air conditioning, through the local API of the
@@ -29,3 +31,6 @@ the notes of the version's GitHub Release.
   alerts, an on/off button and optional buttons for every zone.
 - A switch to make the integration read only. English, French, German and
   Spanish.
+
+[Unreleased]: https://github.com/guim31/gladys-izone/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/guim31/gladys-izone/releases/tag/v1.0.0

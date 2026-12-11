@@ -1,169 +1,196 @@
 // -----------------------------------------------------------------------------
-// Dashboard widgets (SDK v0.14+, Gladys 5.1+).
+// Dashboard widget (manifest `widgets`, Gladys 5.1+): `overview`.
 //
-// A widget puts the integration's own data on the Gladys dashboard without a
-// dedicated core widget. The manifest `widgets` field declares its identity
-// (key, label, icon, optional per-instance `settings`); at runtime the
-// integration returns a DECLARATIVE content — `text`, `value`, `gauge`,
-// `status`, `chart`, `card-list`, `image`, `button` — that the core renders
-// with its own theme, dark mode and translations. No HTML, no CSS.
+// A Gladys device box shows one zone. A ducted system has up to fourteen
+// zones: the widget shows the unit and every zone on one card, like the
+// touch screen does (temperature → setpoint, open / closed / auto), the
+// alerts, a button turning the unit on or off, and optional buttons putting
+// every zone in one mode (only when control is allowed in the configuration).
 //
-// Each entry of WIDGETS is keyed by the widget `key` and exposes:
-//   - get(gladys, { settings, language, units, config }): the content,
-//     registered by index.js with `gladys.onWidgetGet(key, ...)`;
-//   - action(gladys, { actionKey, params, settings, config }) (optional): a
-//     tapped `button` carrying an `action`, registered with
-//     `gladys.onWidgetAction`.
-//
-// Check your contents in the tests with `validateWidgetContent` (exported by
-// the SDK, see test/widgets.test.js), or run with DEBUG=gladys-integration-sdk
-// to have the SDK log every violation of the vocabulary and the budget.
+// Budget (8 components, 2 texts, 1 status list of 10 rows, 4 buttons): the
+// caption (the unit), the status list (the zones), the alerts text, four
+// buttons. Every optional block has a setting to hide it.
 // -----------------------------------------------------------------------------
 
-import {
-  createLogger,
-  DEVICE_FEATURE_CATEGORIES,
-  DEVICE_TRANSPORTS,
-  WIDGET_COLORS,
-} from '@gladysassistant/integration-sdk';
-import { identifyDevice } from './devices/index.js';
-import { weatherStation } from './devices/weatherStation.js';
-import { plug } from './devices/plug.js';
-import { light } from './devices/light.js';
+import { WIDGET_COLORS } from '@gladysassistant/integration-sdk';
+import { fanLabel, modeLabel, unitTarget, zoneModeLabel } from './devices.js';
+import { WIDGET_KEY } from './hub.js';
+import { ZONE_MODE_VALUES } from './scenes.js';
+import { ActionFailure, ERRORS, POWER_SET, ZONES_SET, alertsSummary, render } from './texts.js';
 
-const logger = createLogger({ name: 'widgets' });
-
-// Widget key, as declared in the manifest `widgets` field.
-export const DEMO_STATUS_WIDGET = 'demo_status';
-
-// Keys of the `button` actions the demo_status content declares.
-const DEMO_STATUS_ACTIONS = { IDENTIFY_LIGHT: 'identify_light' };
-
-// How the plug transport reads in the status list.
-const TRANSPORT_STATUS = {
-  [DEVICE_TRANSPORTS.LOCAL]: { value: { en: 'Local', fr: 'Locale' }, color: WIDGET_COLORS.SUCCESS },
-  [DEVICE_TRANSPORTS.CLOUD]: { value: { en: 'Cloud', fr: 'Cloud' }, color: WIDGET_COLORS.INFO },
-  [DEVICE_TRANSPORTS.UNREACHABLE]: {
-    value: { en: 'Unreachable', fr: 'Injoignable' },
-    color: WIDGET_COLORS.DANGER,
+export const TEXT = {
+  waiting: {
+    en: 'The iZone bridge has not answered yet.',
+    fr: "Le pont iZone n'a pas encore répondu.",
+    de: 'Die iZone-Bridge hat noch nicht geantwortet.',
+    es: 'El puente iZone aún no ha respondido.',
   },
+  unreachable: {
+    en: 'not answering',
+    fr: 'ne répond pas',
+    de: 'antwortet nicht',
+    es: 'no responde',
+  },
+  fan: { en: 'fan', fr: 'ventilation', de: 'Lüfter', es: 'ventilador' },
+  otherZones: { en: 'Other zones', fr: 'Autres zones', de: 'Weitere Zonen', es: 'Otras zonas' },
+  off: { en: 'Off', fr: 'Arrêt', de: 'Aus', es: 'Apagado' },
+  turnOn: { en: 'Turn on', fr: 'Allumer', de: 'Einschalten', es: 'Encender' },
+  turnOff: { en: 'Turn off', fr: 'Éteindre', de: 'Ausschalten', es: 'Apagar' },
+  allPrefix: { en: 'All: ', fr: 'Toutes : ', de: 'Alle: ', es: 'Todas: ' },
 };
 
-// A live tile references a feature by its external_id: read it from the
-// discovery payload itself, so the widget and the device never disagree.
-function featureExternalId(gladys, config, blueprint, category) {
-  const device = blueprint.buildDevice(gladys, config);
-  return device.features.find((feature) => feature.category === category).external_id;
+const MAX_ROWS = 10;
+const t = (text, language) => text[language] ?? text.en;
+
+function message(text, language) {
+  return {
+    ttl_seconds: 120,
+    components: [{ type: 'text', variant: 'body', text: t(text, language) }],
+  };
 }
 
-function plugConnectionStatus(gladys, config) {
-  const { transport, degraded } = plug.transport(gladys, config);
-  const { value, color } = TRANSPORT_STATUS[transport];
-  if (degraded) {
-    return {
-      value: { en: `${value.en} (degraded mode)`, fr: `${value.fr} (mode dégradé)` },
-      color: WIDGET_COLORS.WARNING,
-    };
+/** A boolean widget setting (the core may hand it as a string). */
+const enabled = (settings, key, fallback) => {
+  const value = settings?.[key];
+  if (value === true || value === 'true') {
+    return true;
   }
-  return { value, color };
+  if (value === false || value === 'false') {
+    return false;
+  }
+  return fallback;
+};
+
+const degrees = (value, language) =>
+  `${value.toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C`;
+const known = (value) => typeof value === 'number' && value !== 0;
+const span = (current, target, language) => {
+  if (known(current) && known(target)) {
+    return `${degrees(current, language)} → ${degrees(target, language)}`;
+  }
+  if (known(current)) {
+    return degrees(current, language);
+  }
+  return known(target) ? `→ ${degrees(target, language)}` : null;
+};
+
+/** The unit, on the caption line: "Cool · 23.9 °C → 21.0 °C · Auto", or "Off". */
+function unitSummary(hub, language) {
+  const { system, zones } = hub.data;
+  if (!system.on) {
+    return t(TEXT.off, language);
+  }
+  const parts = [];
+  if (system.mode) {
+    parts.push(modeLabel(system.mode, language));
+  }
+  const temps = span(system.temp, unitTarget(system, zones), language);
+  if (temps) {
+    parts.push(temps);
+  }
+  if (system.fan) {
+    parts.push(`${t(TEXT.fan, language)} ${fanLabel(system.fan, language).toLowerCase()}`);
+  }
+  return parts.join(' · ');
+}
+
+function zoneRow(hub, zone, language) {
+  const parts = [];
+  const temps = zone.type === 'auto' ? span(zone.temp, zone.setpoint, language) : null;
+  if (temps && zone.mode !== 'close') {
+    parts.push(temps);
+  }
+  parts.push(zone.mode ? zoneModeLabel(zone.mode, language) : '—');
+  return {
+    label: hub.zoneName(zone).slice(0, 40),
+    icon: zone.type === 'auto' ? 'thermometer' : 'wind',
+    value: parts.join(' · ').slice(0, 40),
+    color: zone.mode === 'close' ? WIDGET_COLORS.NEUTRAL : WIDGET_COLORS.INFO,
+  };
+}
+
+async function get(hub, { settings, language = 'en' }) {
+  if (!hub.data) {
+    return message(TEXT.waiting, language);
+  }
+  const reachable = hub.reachable !== false;
+  const caption = [
+    hub.systemName(),
+    reachable ? unitSummary(hub, language) : t(TEXT.unreachable, language),
+  ];
+  const components = [{ type: 'text', variant: 'caption', text: caption.join(' · ').slice(0, 80) }];
+
+  if (reachable && hub.data.zones.length > 0) {
+    // One status list per widget, ten rows: past ten zones, the last row counts the others.
+    const zones = hub.data.zones;
+    const shown = zones.length > MAX_ROWS ? zones.slice(0, MAX_ROWS - 1) : zones;
+    const items = shown.map((zone) => zoneRow(hub, zone, language));
+    if (shown.length < zones.length) {
+      items.push({
+        label: t(TEXT.otherZones, language),
+        icon: 'more-horizontal',
+        value: String(zones.length - shown.length),
+        color: WIDGET_COLORS.NEUTRAL,
+      });
+    }
+    components.push({ type: 'status', items });
+  }
+
+  const alerts = hub.activeAlerts();
+  if (alerts.length > 0 && enabled(settings, 'show_alerts', true)) {
+    components.push({ type: 'text', variant: 'body', text: alertsSummary(alerts, language, 200) });
+  }
+
+  if (hub.config.allowControl && reachable) {
+    if (enabled(settings, 'show_power_button', true)) {
+      const on = hub.data.system.on;
+      components.push({
+        type: 'button',
+        label: t(on ? TEXT.turnOff : TEXT.turnOn, language),
+        icon: 'power',
+        style: 'secondary',
+        action: { key: on ? 'power_off' : 'power_on' },
+      });
+    }
+    if (enabled(settings, 'show_zone_buttons', false)) {
+      const modes = hub.data.zones.map((zone) => zone.mode);
+      for (const mode of ZONE_MODE_VALUES) {
+        const concerned = hub.data.zones.filter((zone) => mode !== 'auto' || zone.type === 'auto');
+        if (concerned.length === 0) {
+          continue;
+        }
+        const current = concerned.every((zone) => zone.mode === mode) && modes.length > 0;
+        components.push({
+          type: 'button',
+          label: `${t(TEXT.allPrefix, language)}${zoneModeLabel(mode, language)}`.slice(0, 40),
+          // The primary style does not show in dark mode (#3153): the icon says it.
+          icon: current
+            ? 'check-circle'
+            : { open: 'unlock', close: 'lock', auto: 'thermometer' }[mode],
+          style: 'secondary',
+          // Every zone of the house from one tap: the dashboard asks first.
+          action: { key: `all_${mode}`, confirm: true },
+        });
+      }
+    }
+  }
+  return { ttl_seconds: 60, components };
+}
+
+async function action(hub, { actionKey }) {
+  if (actionKey === 'power_on' || actionKey === 'power_off') {
+    const on = actionKey === 'power_on';
+    await hub.setPower(on);
+    return { message: render(POWER_SET, on) };
+  }
+  const mode = typeof actionKey === 'string' ? actionKey.replace(/^all_/, '') : '';
+  if (!actionKey?.startsWith?.('all_') || !ZONE_MODE_VALUES.includes(mode)) {
+    throw new ActionFailure(ERRORS.invalidValue);
+  }
+  const count = await hub.setAllZones(mode);
+  return { message: render(ZONES_SET, count, mode) };
 }
 
 export const WIDGETS = {
-  [DEMO_STATUS_WIDGET]: {
-    // `settings` holds the per-instance values of the declared `settings`
-    // (none here); `language` and `units` are those of the user viewing the
-    // dashboard, for the values you format yourself. Multi-language objects
-    // (`{ en, fr }`) are picked by the core, like everywhere else.
-    async get(gladys, { config }) {
-      logger.debug(`onWidgetGet <- ${DEMO_STATUS_WIDGET}`);
-      return {
-        // Reload policy: the computed parts below only change with the
-        // config, and index.js nudges the widget on every (re)connection and
-        // config update (see refreshWidgets) — the TTL is just a safety net.
-        ttl_seconds: 300,
-        components: [
-          // Device-bound tiles: LIVE, they follow the published states over
-          // the core's real-time path. No TTL, no nudge involved.
-          {
-            type: 'value',
-            label: { en: 'Temperature', fr: 'Température' },
-            icon: 'thermometer',
-            device_feature: featureExternalId(
-              gladys,
-              config,
-              weatherStation,
-              DEVICE_FEATURE_CATEGORIES.TEMPERATURE_SENSOR,
-            ),
-          },
-          {
-            type: 'value',
-            label: { en: 'Office plug', fr: 'Prise du bureau' },
-            icon: 'zap',
-            device_feature: featureExternalId(
-              gladys,
-              config,
-              plug,
-              DEVICE_FEATURE_CATEGORIES.ENERGY_SENSOR,
-            ),
-          },
-          // Computed rows: what the integration knows that no device feature
-          // carries. Served from the core cache until the TTL or a nudge.
-          {
-            type: 'status',
-            items: [
-              {
-                label: { en: 'Plug connection', fr: 'Connexion de la prise' },
-                icon: 'wifi',
-                ...plugConnectionStatus(gladys, config),
-              },
-              {
-                label: { en: 'Observed location', fr: 'Position observée' },
-                icon: 'map-pin',
-                value: `${config.latitude.toFixed(2)}, ${config.longitude.toFixed(2)}`,
-                color: WIDGET_COLORS.NEUTRAL,
-              },
-            ],
-          },
-          // `params` are declared HERE and sent back as-is: the handler never
-          // receives user input (a dashboard can hang on a public wall).
-          {
-            type: 'button',
-            label: { en: 'Identify the light', fr: 'Identifier la lampe' },
-            icon: 'eye',
-            style: 'secondary',
-            action: {
-              key: DEMO_STATUS_ACTIONS.IDENTIFY_LIGHT,
-              params: { device: light.deviceExternalId(gladys) },
-            },
-          },
-        ],
-      };
-    },
-
-    // Resolve an optional toast (string or multi-language object, ≤ 200
-    // characters). After a successful action the core drops the cached
-    // content and every open dashboard refetches it: no nudge needed.
-    async action(gladys, { actionKey, params, config }) {
-      logger.info(`onWidgetAction <- ${DEMO_STATUS_WIDGET}.${actionKey}`);
-      if (actionKey === DEMO_STATUS_ACTIONS.IDENTIFY_LIGHT) {
-        return identifyDevice(gladys, params.device, config);
-      }
-      // Throwing acks the action as failed: the message reaches the user.
-      throw new Error(`Unknown widget action: ${actionKey}`);
-    },
-  },
+  [WIDGET_KEY]: { get, action },
 };
-
-/**
- * Freshness nudge: ask the core to re-pull every widget NOW instead of
- * waiting for the content TTL. Call it when you KNOW a computed content
- * changed (here: the config, which drives the plug transport and the observed
- * location) — and after every (re)connection, since the nudges are
- * fire-and-forget: rate-limited core-side to 1 per 10 s per widget, dropped
- * silently while disconnected.
- */
-export function refreshWidgets(gladys) {
-  for (const key of Object.keys(WIDGETS)) {
-    gladys.requestWidgetRefresh(key);
-  }
-}

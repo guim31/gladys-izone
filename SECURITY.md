@@ -30,6 +30,15 @@ Gladys before reporting a problem.
 
 In scope: the code of this repository and the Docker image it publishes.
 
+The integration stores nothing under `/data` and holds no secret: the iZone
+bridge has no authentication. It only talks to Gladys and to the bridge: over
+HTTP on your local network, at the address typed in its configuration or the
+one the bridge gave to the UDP search (the search itself is sent by the Gladys
+core, on port 12107 of your local network). Commands (on/off, mode, setpoint,
+fan, zones) are only sent when "Allow Gladys to control the air conditioning"
+is on. Anyone on your local network can do the same with the bridge: keep it on
+a trusted network.
+
 Out of scope: Gladys Assistant itself (see its
 [security policy](https://github.com/GladysAssistant/Gladys/security/policy)),
-and the third-party services and devices the integration talks to.
+and the iZone bridge, its firmware and the iZone cloud.

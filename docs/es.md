@@ -81,7 +81,7 @@ Las alertas son **Filtro por limpiar** (el aviso de filtro del sistema),
   dirección está vacía) e indica sus zonas, su generación de API y sus
   alertas.
 
-Las órdenes se aplican al instante; el puente se vuelve a leer dos segundos
+Las órdenes se aplican al instante; el puente se vuelve a leer tres segundos
 después para mostrar lo que el sistema ha aplicado.
 
 ## Escenas

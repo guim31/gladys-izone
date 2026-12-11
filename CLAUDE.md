@@ -281,7 +281,11 @@ long, et sur un « Sie »/« Ihr… » de politesse en allemand. Le store exige 
   `Content-Type: application/json` (essayer les deux, garder le bon) ; un pont V2 répond `{ERROR}`
   quelques secondes après une commande (nouvel essai toutes les 0,5 s, dans le budget de 4 s) ; certains
   lisent la requête d'un bloc : `node:http` avec `req.end(corps)` envoie en-têtes et corps ensemble
-  (pas `fetch`). Une requête à la fois (file dans le client). V1 : le ventilateur se lit `med` mais
+  (pas `fetch`), avec `Content-Type: application/octet-stream` hors JSON comme aiohttp. Une requête à la
+  fois (file dans le client), **chaque requête son tour** : une commande passe entre deux requêtes d'une
+  lecture (15 en V2) ; son budget compte l'attente, rien n'est envoyé une fois le budget épuisé ; une
+  lecture qui chevauche une commande est ignorée (relecture 3 s après). Lecture V2 en `{ERROR}` : un
+  nouvel essai. Zones V1 numérotées par leur place dans les listes, pas par `Index`. V1 : le ventilateur se lit `med` mais
   s'écrit `medium` ; « auto » d'une zone s'obtient en envoyant sa consigne.
 - **Recherche** : `IASD` en broadcast UDP vers 12107, réponse `ASPort_12107,Mac_<id>,IP_<ip>`. Passe par
   `scanNetwork('udp-active-broadcast')` (manifeste `network_discovery`, Gladys 5.2.0) quand l'adresse

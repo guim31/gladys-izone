@@ -10,7 +10,8 @@
 //     and /iZoneCommandV2; `contentType` true/false: understands only the
 //     requests with/without "Content-Type: application/json" ({ERROR} for the
 //     others); `busy`: answers {ERROR} to that many commands first. No V1.
-//   - offline: the connection is dropped; `failNext`: HTTP 500.
+//   - offline: the connection is dropped; `failNext`: HTTP 500; `delayMs`:
+//     slow answers; `dropUnknown` (V1): the connection dropped on a V2 page.
 //   - UDP (`startUdp`): answers "IASD" with "ASPort_12107,Mac_<id>,IP_<ip>".
 // The fake edits the documents itself, without the parser of the
 // integration: the tests do not check the code with itself.
@@ -40,6 +41,8 @@ export class FakeBridge {
     this.failNext = 0;
     this.busy = 0;
     this.delayMs = 0;
+    // A V1 bridge that drops the connection on a page it does not know.
+    this.dropUnknown = false;
     /** @type {Array<{ method: string, path: string, body: string, contentType: boolean }>} */
     this.requests = [];
     this.server = null;
@@ -158,6 +161,10 @@ export class FakeBridge {
 
   answerV1(req, res, body) {
     const path = req.url.replace(/^\//, '');
+    if (this.dropUnknown && path.includes('V2')) {
+      req.socket.destroy();
+      return undefined;
+    }
     if (req.method === 'GET') {
       if (path === 'SystemSettings') {
         return this.send(res, 200, JSON.stringify(this.system));

@@ -79,7 +79,7 @@ The alerts are **Filter to clean** (the filter warning of the system),
   the address is empty) and reports its zones, its API generation and its
   alerts.
 
-Commands take effect at once; the bridge is read again two seconds later to
+Commands take effect at once; the bridge is read again three seconds later to
 show what the system applied.
 
 ## Scenes

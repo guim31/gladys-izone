@@ -30,7 +30,7 @@
 //     (node:http does so for a body given to end());
 //   - concurrent requests queue on the bridge: one at a time here.
 //
-// Everything is turned into one model (see `emptySystem` and `parseZoneV1`),
+// Everything is turned into one model (see `parseSystemV1` and `parseZoneV1`),
 // whatever the API: the rest of the integration never sees the wire format.
 // -----------------------------------------------------------------------------
 
@@ -180,13 +180,16 @@ export function parseSystemV2(answer) {
   };
 }
 
-/** One zone of the model, from an entry of a V1 /ZonesX_Y list. */
-export function parseZoneV1(doc) {
-  if (!doc || typeof doc !== 'object' || number(doc.Index) === null) {
-    throw new IZoneInvalidResponse('zone without Index');
+/**
+ * One zone of the model, from an entry of a V1 /ZonesX_Y list; `index` is its
+ * place in the lists (0-based).
+ */
+export function parseZoneV1(doc, index) {
+  if (!doc || typeof doc !== 'object') {
+    throw new IZoneInvalidResponse('zone is not an object');
   }
   return {
-    index: Math.trunc(number(doc.Index)),
+    index,
     name: text(doc.Name).trim(),
     type: oneOf(doc.Type, ZONE_TYPES) ?? 'opcl',
     mode: oneOf(doc.Mode, ZONE_MODES),
@@ -271,9 +274,9 @@ export class IZoneClient {
     const headers = { Connection: 'close' };
     if (payload) {
       headers['Content-Length'] = payload.length;
-      if (contentType) {
-        headers['Content-Type'] = 'application/json';
-      }
+      // What python-izone sends (aiohttp, bytes body): octet-stream, unless the
+      // bridge wants JSON.
+      headers['Content-Type'] = contentType ? 'application/json' : 'application/octet-stream';
     }
     return new Promise((resolve, reject) => {
       const req = http.request(
@@ -303,8 +306,8 @@ export class IZoneClient {
     });
   }
 
-  async get(path) {
-    const { status, body } = await this.request('GET', path);
+  async get(path, options) {
+    const { status, body } = await this.request('GET', path, options);
     if (status >= 400) {
       throw new IZoneRefused(`HTTP ${status} for ${path}`);
     }
@@ -327,50 +330,64 @@ export class IZoneClient {
     throw last;
   }
 
-  async requestV2(type, no = 0) {
-    return parseBody(
-      await this.postV2('/iZoneRequestV2', { iZoneV2Request: { Type: type, No: no, No1: 0 } }),
-    );
+  /**
+   * A V2 read. A bridge applying a command answers {ERROR} for a moment: one
+   * more try after a short pause, as python-izone does.
+   */
+  async requestV2(type, no = 0, options = {}) {
+    const json = { iZoneV2Request: { Type: type, No: no, No1: 0 } };
+    try {
+      return parseBody(await this.postV2('/iZoneRequestV2', json, options));
+    } catch (err) {
+      if (!(err instanceof IZoneRefused) || this.contentType === null) {
+        throw err;
+      }
+      await sleep(this.timings.busyRetryMs);
+      return parseBody(await this.postV2('/iZoneRequestV2', json, options));
+    }
   }
 
   /**
    * Which API the bridge speaks: V2 first (recent bridges may know nothing
-   * else), then V1. Returns the system part of the model.
+   * else), then V1, whatever went wrong with V2 (a V1 bridge may drop the
+   * connection on an unknown page). Returns the system part of the model.
    */
-  detect() {
+  detect(options = {}) {
     return this.exclusive(async () => {
       try {
-        const system = parseSystemV2(await this.requestV2(1));
+        const system = parseSystemV2(await this.requestV2(1, 0, options));
         this.api = 'v2';
         return system;
-      } catch (err) {
-        if (err instanceof IZoneUnreachable) {
-          throw err;
-        }
+      } catch {
         this.contentType = null;
       }
-      const system = parseSystemV1(await this.get('/SystemSettings'));
+      const system = parseSystemV1(await this.get('/SystemSettings', options));
       this.api = 'v1';
       return system;
     });
   }
 
-  /** Reads the whole system: { api, system, zones }. */
+  /**
+   * Reads the whole system: { api, system, zones }. Each request takes its
+   * own turn in the queue, so a command waits for one request, not for the
+   * whole sweep (up to 15 requests in V2).
+   */
   async readAll() {
     if (!this.api) {
       await this.detect();
     }
-    return this.exclusive(async () => {
-      if (this.api === 'v2') {
-        const system = parseSystemV2(await this.requestV2(1));
-        const zones = [];
-        // One zone per request, one after the other (the bridge queues them).
-        for (let index = 0; index < system.zoneCount; index += 1) {
-          zones.push(parseZoneV2(await this.requestV2(2, index), index));
-        }
-        return { api: 'v2', system, zones };
+    const one = (fn) => this.exclusive(fn);
+    if (this.api === 'v2') {
+      const system = parseSystemV2(await one(() => this.requestV2(1)));
+      const zones = [];
+      // One zone per request, one after the other (the bridge queues them).
+      for (let index = 0; index < system.zoneCount; index += 1) {
+        zones.push(parseZoneV2(await one(() => this.requestV2(2, index)), index));
       }
-      const system = parseSystemV1(await this.get('/SystemSettings'));
+      return { api: 'v2', system, zones };
+    }
+    {
+      const system = parseSystemV1(await one(() => this.get('/SystemSettings')));
       const zones = [];
       for (const [first, last] of [
         [1, 4],
@@ -381,16 +398,17 @@ export class IZoneClient {
         if (first > system.zoneCount) {
           break;
         }
-        const list = await this.get(`/Zones${first}_${last}`);
+        const list = await one(() => this.get(`/Zones${first}_${last}`));
         if (!Array.isArray(list)) {
           throw new IZoneInvalidResponse(`Zones${first}_${last} is not a list`);
         }
-        for (const doc of list.slice(0, Math.min(last, system.zoneCount) - first + 1)) {
-          zones.push(parseZoneV1(doc));
-        }
+        const docs = list.slice(0, Math.min(last, system.zoneCount) - first + 1);
+        // The zone is its place in the list (python-izone does the same):
+        // the commands address it by that number, whatever its Index says.
+        docs.forEach((doc, offset) => zones.push(parseZoneV1(doc, first - 1 + offset)));
       }
       return { api: 'v1', system, zones };
-    });
+    }
   }
 
   // --- Commands --------------------------------------------------------------
@@ -400,16 +418,27 @@ export class IZoneClient {
    * speaks. A V2 {ERROR} is tried again until `budgetMs` is spent.
    */
   async command({ v1, v2 }, { budgetMs = 4000 } = {}) {
-    // A time budget, not a date: the monotonic clock.
+    // A time budget, not a date: the monotonic clock. Everything counts in
+    // it (the wait in the queue too), and nothing is sent once it is spent:
+    // Gladys would show a failure while the unit changes anyway.
     const now = () => performance.now();
-    if (!this.api) {
-      await this.detect();
-    }
     const deadline = now() + budgetMs;
-    const timeoutMs = Math.max(1000, Math.min(this.timings.timeoutMs, budgetMs));
+    let refused = null;
+    const left = () => {
+      const ms = Math.min(this.timings.timeoutMs, deadline - now());
+      if (ms < 100) {
+        // A bridge that kept refusing says so, rather than "no answer".
+        throw refused ?? new IZoneUnreachable(`no answer within ${budgetMs} ms`);
+      }
+      return ms;
+    };
+    if (!this.api) {
+      await this.detect({ timeoutMs: left() });
+    }
     for (;;) {
       try {
         return await this.exclusive(async () => {
+          const timeoutMs = left();
           if (this.api === 'v2') {
             return this.postV2('/iZoneCommandV2', v2, { timeoutMs });
           }
@@ -428,6 +457,7 @@ export class IZoneClient {
         if (!retry) {
           throw err;
         }
+        refused = err;
         await sleep(this.timings.busyRetryMs);
       }
     }

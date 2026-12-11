@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SYSTEM_KEYS, ZONE_KEYS } from '../src/devices.js';
-import { createWorld, createdWorld, scanReply } from './helpers/world.js';
+import { FakeBridge, createWorld, createdWorld, scanReply } from './helpers/world.js';
 
 const failed = (ack) => {
   assert.equal(ack.success, false, JSON.stringify(ack));
@@ -157,7 +157,7 @@ test('a command the bridge refuses, a bridge gone: red messages', async (t) => {
   const world = await createdWorld(t, { fixture: 'v2-three-zones' });
   const sys = world.system();
   world.bridge.busy = 1000;
-  world.hub.timings.commandBudgetMs = 100;
+  world.hub.timings.commandBudgetMs = 300;
   assert.match(
     failed(await set(world, sys.device, sys.feature(SYSTEM_KEYS.POWER), 0)).en,
     /refused/,
@@ -187,6 +187,30 @@ test('the bridge going away: one alert, the trigger once, the connection status;
   await world.hub.refresh();
   assert.equal(world.fake.connectionStatus.connected, true);
   assert.equal(world.state(world.system().feature(SYSTEM_KEYS.ALERTS)), 'No alert');
+});
+
+test('a bridge found again at another address: the outage alert ends, the trigger fired once', async (t) => {
+  const world = await createdWorld(t, {
+    config: { host: '' },
+    scanResults: {
+      'udp-active-broadcast': [scanReply('ASPort_12107,Mac_000000123,IP_127.0.0.1')],
+    },
+  });
+  world.bridge.online = false;
+  for (let read = 0; read < 3; read += 1) {
+    await world.hub.refresh();
+  }
+  await world.hub.idle();
+  assert.equal(world.fake.sceneEvents.length, 1);
+  // The search answers with another address of the same bridge.
+  const moved = await new FakeBridge('v1-eight-zones').start();
+  t.after(() => moved.stop());
+  world.hub.useHost(moved.address);
+  assert.equal(world.fake.connectionStatus.connected, false, 'not connected before an answer');
+  await world.hub.refresh();
+  assert.equal(world.fake.connectionStatus.connected, true);
+  assert.equal(world.state(world.system().feature(SYSTEM_KEYS.ALERTS)), 'No alert');
+  assert.equal(world.fake.sceneEvents.length, 1);
 });
 
 test('a new fault of the unit fires the trigger with its code, once', async (t) => {

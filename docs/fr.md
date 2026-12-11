@@ -81,7 +81,7 @@ Les alertes sont **Filtre à nettoyer** (l'avertissement filtre du système),
   nouveau si l'adresse est vide) et indique ses zones, sa génération d'API et
   ses alertes.
 
-Les commandes s'appliquent tout de suite ; le pont est relu deux secondes
+Les commandes s'appliquent tout de suite ; le pont est relu trois secondes
 après pour afficher ce que le système a appliqué.
 
 ## Scènes

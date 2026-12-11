@@ -82,7 +82,7 @@ antwortet nicht** (drei Lesevorgänge hintereinander fehlgeschlagen).
   Adresse leer ist) und zeigt ihre Zonen, ihre API-Generation und ihre
   Warnungen.
 
-Befehle wirken sofort; die Bridge wird zwei Sekunden später erneut gelesen,
+Befehle wirken sofort; die Bridge wird drei Sekunden später erneut gelesen,
 um zu zeigen, was das System übernommen hat.
 
 ## Szenen

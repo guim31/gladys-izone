@@ -61,7 +61,7 @@ const DEFAULT_TIMINGS = {
   // waits 5 s for its answer (COMMAND_TIMEOUT_MS).
   commandBudgetMs: 4000,
   // The bridge is read again this long after a command, to show what it applied.
-  confirmMs: 2000,
+  confirmMs: 3000,
   // A bridge found by the search, and no longer answering, is searched again
   // at most this often (the core allows one search per 10 s).
   rescanMs: 5 * 60_000,
@@ -125,6 +125,8 @@ export class IZoneHub {
     this.pending = new Set();
     this.problems = new ProblemLog(logger);
     this.lastConnection = null;
+    /** Commands sent so far: a read that overlaps one is not trusted. */
+    this.commandCount = 0;
   }
 
   // --- Lifecycle ---------------------------------------------------------------
@@ -154,7 +156,8 @@ export class IZoneHub {
     }
     this.host = host;
     this.client = host ? new IZoneClient({ host, timings: this.clientTimings }) : null;
-    this.reachable = null;
+    // `reachable` stays: "connected" only once the new address answers, and
+    // an outage alert of the previous one ends on that answer.
     this.failures = 0;
     this.lastReadAt = 0;
   }
@@ -400,6 +403,7 @@ export class IZoneHub {
 
   async read() {
     const client = this.client;
+    const commands = this.commandCount;
     this.lastReadAt = this.now();
     let data;
     try {
@@ -415,6 +419,13 @@ export class IZoneHub {
       return false;
     }
     this.lastReadOk = true;
+    if (this.data && commands !== this.commandCount) {
+      // A command went through during the read (one request at a time, the
+      // command between two of them): what was read before it is stale. The
+      // read that follows each command (confirmLater) gives the truth.
+      await this.reachableAgain();
+      return true;
+    }
     const before = this.data;
     if (!before || before.system.uid !== data.system.uid) {
       if (before) {
@@ -438,9 +449,9 @@ export class IZoneHub {
     this.failures = 0;
     if (this.reachable === false) {
       logger.info(`The iZone bridge answers again at ${this.host}`);
-      this.alerts.delete('unreachable');
       this.requestWidgetRefresh();
     }
+    this.alerts.delete('unreachable');
     this.reachable = true;
   }
 
@@ -525,6 +536,9 @@ export class IZoneHub {
   }
 
   raise(alert) {
+    if (this.alerts.has(alert.key)) {
+      return;
+    }
     this.alerts.set(alert.key, alert);
     logger.info(`Alert: ${alertText(alert, 'en')}`);
     this.requestWidgetRefresh();
@@ -637,6 +651,7 @@ export class IZoneHub {
 
   /** Runs one command of the client; its failures become messages for the user. */
   async send(what, fn) {
+    this.commandCount += 1;
     try {
       await fn({ budgetMs: this.timings.commandBudgetMs });
     } catch (err) {
@@ -693,7 +708,7 @@ export class IZoneHub {
         throw new ActionFailure(ERRORS.invalidValue);
       }
       await this.send(`Mode ${mode}`, (options) => this.client.setMode(mode, options));
-      system.mode = mode;
+      this.data.system.mode = mode;
       logger.info(`Mode set to ${mode}`);
     } else if (key === SYSTEM_KEYS.FAN) {
       const fan = fanOfValue(number);
@@ -704,7 +719,7 @@ export class IZoneHub {
         throw new ActionFailure(ERRORS.fanNotSupported);
       }
       await this.send(`Fan ${fan}`, (options) => this.client.setFan(fan, options));
-      system.fan = fan;
+      this.data.system.fan = fan;
       logger.info(`Fan set to ${fan}`);
     } else if (key === SYSTEM_KEYS.TARGET) {
       const owner = controlOwner(system, zones);
@@ -714,7 +729,7 @@ export class IZoneHub {
       }
       const setpoint = this.checkSetpoint(number);
       await this.send('Unit setpoint', (options) => this.client.setUnitSetpoint(setpoint, options));
-      system.setpoint = setpoint;
+      this.data.system.setpoint = setpoint;
       logger.info(`Unit setpoint set to ${setpoint} °C`);
     } else {
       throw new ActionFailure(ERRORS.invalidValue);
@@ -742,10 +757,11 @@ export class IZoneHub {
       await this.send(zoneLabel(zone), (options) =>
         this.client.setZoneSetpoint(zone.index, setpoint, options),
       );
-      zone.setpoint = setpoint;
+      const current = this.currentZone(zone);
+      current.setpoint = setpoint;
       if (this.client.api === 'v1') {
         // A V1 setpoint also selects the temperature control.
-        zone.mode = 'auto';
+        current.mode = 'auto';
       }
       logger.info(`${zoneLabel(zone)}: setpoint set to ${setpoint} °C`);
     } else {
@@ -762,7 +778,12 @@ export class IZoneHub {
     await this.send(zoneLabel(zone), (options) =>
       this.client.setZoneMode(zone.index, mode, setpoint, options),
     );
-    zone.mode = mode;
+    this.currentZone(zone).mode = mode;
+  }
+
+  /** The zone in the last read (a read may have replaced the data during a command). */
+  currentZone(zone) {
+    return this.data.zones.find((candidate) => candidate.index === zone.index) ?? zone;
   }
 
   /** On or off (device feature, widget). */

@@ -136,7 +136,7 @@ test('V2 commands: the bodies, and a busy bridge tried again', async (t) => {
     ],
   );
   bridge.busy = 1000;
-  await assert.rejects(client.setPower(true, { budgetMs: 100 }), IZoneRefused);
+  await assert.rejects(client.setPower(true, { budgetMs: 300 }), IZoneRefused);
 });
 
 test('a bridge that does not answer, or answers nonsense', async (t) => {
@@ -186,4 +186,32 @@ test('discovery: the answer of the fake bridge to a real IASD datagram', async (
     { uid: '000000099', host: '192.0.2.30' },
     { uid: '000000123', host: '192.0.2.20' },
   ]);
+});
+
+test('a V1 bridge that drops the connection on the V2 page is still found', async (t) => {
+  const { bridge, client } = await bridgeWith(t, 'v1-eight-zones');
+  bridge.dropUnknown = true;
+  assert.equal((await client.readAll()).api, 'v1');
+});
+
+test('a command waits for one request of a read, not for the whole read', async (t) => {
+  const { bridge, client } = await bridgeWith(t, 'v2-three-zones');
+  await client.readAll();
+  bridge.delayMs = 150;
+  const reading = client.readAll();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const start = performance.now();
+  await client.setPower(false, { budgetMs: 4000 });
+  const took = performance.now() - start;
+  await reading;
+  // The read takes 4 requests (600 ms); the command, the end of one and its own.
+  assert.ok(took < 450, `the command took ${Math.round(took)} ms`);
+  // Nothing is sent once the budget is spent.
+  bridge.delayMs = 400;
+  const slow = client.readAll();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const sent = bridge.commands.length;
+  await assert.rejects(client.setPower(true, { budgetMs: 300 }), IZoneUnreachable);
+  await slow;
+  assert.equal(bridge.commands.length, sent);
 });
